@@ -1,0 +1,100 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Read/operational subset of the shared OutbackServers schema.
+// Migrations are owned by apps/panel — do NOT run `prisma db push` here.
+
+enum HealthStatus {
+  OPERATIONAL
+  DEGRADED
+  MAJOR_OUTAGE
+  MAINTENANCE
+  OFFLINE
+}
+
+enum MaintenanceStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum IncidentStatus {
+  INVESTIGATING
+  IDENTIFIED
+  MONITORING
+  RESOLVED
+}
+
+model ServiceStatus {
+  id        String       @id @default(cuid())
+  key       String       @unique
+  label     String
+  status    HealthStatus @default(OPERATIONAL)
+  message   String       @default("")
+  updatedAt DateTime     @updatedAt
+}
+
+model ServiceMetric {
+  id         String       @id @default(cuid())
+  key        String
+  status     HealthStatus
+  latencyMs  Int?
+  checkedAt  DateTime     @default(now())
+
+  @@index([key, checkedAt])
+}
+
+model Node {
+  id           String       @id @default(cuid())
+  name         String       @unique
+  fqdn         String       @unique
+  scheme       String       @default("https")
+  location     String       @default("")
+  status       HealthStatus @default(OFFLINE)
+  maintenance  Boolean      @default(false)
+  lastSeenAt   DateTime?
+  updatedAt    DateTime     @updatedAt
+
+  nodeStatus   NodeStatus?
+}
+
+model NodeStatus {
+  id        String       @id @default(cuid())
+  nodeId    String       @unique
+  status    HealthStatus @default(OFFLINE)
+  message   String       @default("")
+  updatedAt DateTime     @updatedAt
+
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+}
+
+model Incident {
+  id          String          @id @default(cuid())
+  title       String
+  status      IncidentStatus  @default(INVESTIGATING)
+  severity    HealthStatus    @default(MAJOR_OUTAGE)
+  affected    Json            @default("[]")
+  updates     Json            @default("[]")
+  createdAt   DateTime        @default(now())
+  resolvedAt  DateTime?
+
+  @@index([status])
+}
+
+model MaintenanceWindow {
+  id          String            @id @default(cuid())
+  title       String
+  description String            @default("")
+  status      MaintenanceStatus @default(SCHEDULED)
+  startsAt    DateTime
+  endsAt      DateTime?
+  targets     Json              @default("[]")
+  createdAt   DateTime          @default(now())
+}
