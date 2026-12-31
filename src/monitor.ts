@@ -36,45 +36,53 @@ async function checkHttp(url: string): Promise<{ status: Health; message: string
   }
 }
 
-async function checkDb(): Promise<{ status: Health; message: string }> {
+async function checkDb(): Promise<{ status: Health; message: string; latencyMs: number }> {
   const start = Date.now();
   try {
     await prisma.$queryRaw`SELECT 1`;
-    return { status: "OPERATIONAL", message: `${Date.now() - start}ms` };
+    const latencyMs = Date.now() - start;
+    return { status: "OPERATIONAL", message: `${latencyMs}ms`, latencyMs };
   } catch (e) {
-    return { status: "MAJOR_OUTAGE", message: e instanceof Error ? e.message.slice(0, 120) : "connection failed" };
+    return { status: "MAJOR_OUTAGE", message: e instanceof Error ? e.message.slice(0, 120) : "connection failed", latencyMs: Date.now() - start };
   }
 }
 
 export async function runChecks() {
   for (const c of CHECKS) {
-    if (c.kind === "db") {
-      const r = await checkDb();
+    // One failing check (e.g. DB down → upsert throws) must not skip the rest.
+    try {
+      if (c.kind === "db") {
+        const r = await checkDb();
+        await prisma.serviceStatus.upsert({
+          where: { key: c.key },
+          create: { key: c.key, label: c.label, status: r.status, message: r.message },
+          update: { status: r.status, message: r.message },
+        });
+        await prisma.serviceMetric.create({ data: { key: c.key, status: r.status, latencyMs: r.latencyMs } });
+        console.log(`[monitor] ${c.key}: ${r.status} (${r.message})`);
+        continue;
+      }
+      if (!c.url) {
+        // Not configured — mark OFFLINE honestly rather than faking operational.
+        await prisma.serviceStatus.upsert({
+          where: { key: c.key },
+          create: { key: c.key, label: c.label, status: "OFFLINE", message: "No monitoring URL configured" },
+          update: { status: "OFFLINE", message: "No monitoring URL configured" },
+        });
+        await prisma.serviceMetric.create({ data: { key: c.key, status: "OFFLINE" } });
+        continue;
+      }
+      const r = await checkHttp(c.url);
       await prisma.serviceStatus.upsert({
         where: { key: c.key },
         create: { key: c.key, label: c.label, status: r.status, message: r.message },
         update: { status: r.status, message: r.message },
       });
-      continue;
+      await prisma.serviceMetric.create({ data: { key: c.key, status: r.status, latencyMs: r.latencyMs } });
+      console.log(`[monitor] ${c.key}: ${r.status} (${r.message})`);
+    } catch (e) {
+      console.error(`[monitor] ${c.key} check failed:`, e instanceof Error ? e.message : e);
     }
-    if (!c.url) {
-      // Not configured — mark OFFLINE honestly rather than faking operational.
-      await prisma.serviceStatus.upsert({
-        where: { key: c.key },
-        create: { key: c.key, label: c.label, status: "OFFLINE", message: "No monitoring URL configured" },
-        update: { status: "OFFLINE", message: "No monitoring URL configured" },
-      });
-      await prisma.serviceMetric.create({ data: { key: c.key, status: "OFFLINE" } });
-      continue;
-    }
-    const r = await checkHttp(c.url);
-    await prisma.serviceStatus.upsert({
-      where: { key: c.key },
-      create: { key: c.key, label: c.label, status: r.status, message: r.message },
-      update: { status: r.status, message: r.message },
-    });
-    await prisma.serviceMetric.create({ data: { key: c.key, status: r.status, latencyMs: r.latencyMs } });
-    console.log(`[monitor] ${c.key}: ${r.status} (${r.message})`);
   }
   // Keep history bounded — drop metrics older than 7 days.
   await prisma.serviceMetric.deleteMany({ where: { checkedAt: { lt: new Date(Date.now() - 7 * 86400_000) } } });
