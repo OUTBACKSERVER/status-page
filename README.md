@@ -1,44 +1,17 @@
-# OutbackServers Status Page
+# OutbackServers — Status Page
 
-Independent public status site (`status.outbackservers.xyz`). Designed to keep
-working when the website or panel is down: it reads the shared database
-directly and has its own monitoring worker performing real HTTP health checks.
-
-## Components
-
-- **Next.js app** — public status board at `/`, JSON feed at `/api/status`.
-- **`src/monitor.ts`** — independent worker. Checks `WEBSITE_URL`, `PANEL_URL`,
-  `BOT_URL` over HTTP and the database via `SELECT 1`, then upserts
-  `ServiceStatus` rows. Unconfigured services are honestly marked `OFFLINE`,
-  never faked as operational.
-- **systemd timer** (`install-status.sh`) — runs the monitor every 60s.
-
-## What it shows
-
-- Overall banner (operational / degraded / major outage / maintenance)
-- Services: Website, Panel, Discord Bot, Database — live status + latency
-- All registered nodes with heartbeat age, location, maintenance flag
-- Active incidents and scheduled maintenance windows
-- Auto-refresh every 30s with countdown + manual refresh button
+Public status page + service monitor. Next.js app that polls the panel's
+`/api/status` endpoint (and related services), records uptime in Postgres,
+and renders the public status view.
 
 ## Develop
 
 ```bash
 npm install
-npx prisma generate
-npm run dev        # http://localhost:3002 (or next available port)
-npx tsx src/monitor.ts   # run one monitoring pass manually
-npm run build
+cp .env.example .env   # if present; see prisma/ and src/lib for env vars
+npm run dev
 ```
 
-## Deploy
-
-```bash
-sudo DATABASE_URL=... WEBSITE_URL=... PANEL_URL=... BOT_URL=... bash install-status.sh
-```
-
-Point `status.outbackservers.xyz` at port 3002 via Nginx/Caddy with TLS.
-
----
-
-**Deploying to wispbyte.com? See [DEPLOY-wispbyte.md](DEPLOY-wispbyte.md).**
+`src/monitor.ts` (started via `instrumentation.ts`) performs the polling;
+`src/app/` renders the public status UI. `install-status.sh` deploys it on a
+Linux host.
