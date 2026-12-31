@@ -6,6 +6,11 @@ export const instant = false;
 // Agents heartbeat ~every 30s — no heartbeat in 90s means the node is offline
 // regardless of the last reported status.
 const NODE_STALE_MS = 60_000;
+// Monitor + bot heartbeat every ~60s — a service row untouched for 3min is dead.
+const SVC_STALE_MS = 3 * 60_000;
+function svcEffective(s: { status: string; updatedAt: Date }) {
+  return Date.now() - new Date(s.updatedAt).getTime() > SVC_STALE_MS ? "OFFLINE" : s.status;
+}
 function nodeEffective(n: { lastSeenAt: Date | null; status: string; maintenance: boolean; nodeStatus?: { status: string } | null }) {
   const stale = !n.lastSeenAt || Date.now() - n.lastSeenAt.getTime() > NODE_STALE_MS;
   if (stale) return "OFFLINE";
@@ -38,12 +43,13 @@ export async function GET() {
   ]);
 
   const nodeStatuses = nodes.map(nodeEffective);
+  const svcStatuses = services.map(svcEffective);
   const overall =
-    services.some((s) => s.status === "MAJOR_OUTAGE") || nodeStatuses.includes("MAJOR_OUTAGE")
+    svcStatuses.includes("MAJOR_OUTAGE") || nodeStatuses.includes("MAJOR_OUTAGE")
       ? "major_outage"
-      : services.some((s) => s.status === "DEGRADED" || s.status === "OFFLINE") || nodeStatuses.some((s) => s === "DEGRADED" || s === "OFFLINE")
+      : svcStatuses.some((s) => s === "DEGRADED" || s === "OFFLINE") || nodeStatuses.some((s) => s === "DEGRADED" || s === "OFFLINE")
         ? "degraded"
-        : services.some((s) => s.status === "MAINTENANCE") || nodes.some((n) => n.maintenance)
+        : svcStatuses.includes("MAINTENANCE") || nodes.some((n) => n.maintenance)
           ? "maintenance"
           : "operational";
 
@@ -61,7 +67,15 @@ export async function GET() {
         up: m.status !== "MAJOR_OUTAGE" && m.status !== "OFFLINE",
         latencyMs: m.latencyMs,
       }));
-      return { ...s, updatedAt: s.updatedAt.toISOString(), uptime24h, points };
+      const stale = svcEffective(s) === "OFFLINE" && s.status !== "OFFLINE";
+      return {
+        ...s,
+        status: svcEffective(s),
+        message: stale ? "No recent check" : s.message,
+        updatedAt: s.updatedAt.toISOString(),
+        uptime24h,
+        points,
+      };
     }),
     nodes: nodes.map((n, i) => ({
       id: n.id,

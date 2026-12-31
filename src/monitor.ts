@@ -13,7 +13,7 @@ type Health = "OPERATIONAL" | "DEGRADED" | "MAJOR_OUTAGE" | "OFFLINE";
 const CHECKS: { key: string; label: string; url: string | undefined; kind: "http" | "db" }[] = [
   { key: "website", label: "Website", url: process.env.WEBSITE_URL, kind: "http" },
   { key: "panel", label: "Panel", url: process.env.PANEL_URL, kind: "http" },
-  { key: "discord-bot", label: "Discord Bot", url: process.env.BOT_URL || undefined, kind: "http" },
+  // discord-bot self-reports its heartbeat to ServiceStatus — no HTTP endpoint.
 ];
 
 const INTERVAL_MS = Number(process.env.MONITOR_INTERVAL_MS ?? 60_000);
